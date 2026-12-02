@@ -1,8 +1,6 @@
-// TODO(human): Step 1 — define a `Config` struct that derives clap's `Parser`,
-// with a single `project_id` field. Then parse it in main() and print it with {:?}.
 use clap::Parser;
 
-#[derive(Parser, Debug)]          // ← on the struct: makes it a CLI
+#[derive(Parser, Debug)]
 struct Config {
     #[arg(long, env = "SANITY_PROJECT_ID")]
     sanity_project_id: String,
@@ -10,7 +8,7 @@ struct Config {
     #[arg(long, env = "SANITY_DATASET")]
     sanity_dataset: String,
 
-    #[arg(long, env = "SANITY_TOKEN")]
+    #[arg(long, env = "SANITY_TOKEN", hide_env_values = true)]
     sanity_token: String,
 
     #[arg(long, env = "S3_BUCKET")]
@@ -34,6 +32,11 @@ struct Config {
 
 fn main() {
     dotenvy::dotenv().ok();
-    let g = Config::parse();     // reads args + env, exits with an error if invalid
-    println!("{:?}", g);
+    let config = Config::parse(); // reads args + env, exits with an error if invalid
+
+    // Print only the safe fields — never the token.
+    println!("Sanity:    project {} / dataset {}", config.sanity_project_id, config.sanity_dataset);
+    println!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
+    println!("Endpoint:  {:?}", config.s3_endpoint);
+    println!("Retention: {} days, dry run: {}", config.retention_days, config.dry_run);
 }
