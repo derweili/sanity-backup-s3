@@ -7,8 +7,8 @@ Single static binary: export a Sanity dataset → upload to S3 → prune old bac
 Runs via cron/Coolify on Hetzner.
 
 ## Milestones
-1. [ ] CLI skeleton with clap, config from flags + env vars
-2. [ ] Call Sanity export API with reqwest, stream to a local file
+1. [x] CLI skeleton with clap, config from flags + env vars
+2. [x] Call Sanity export API with reqwest, stream to a local file
 3. [ ] Upload to S3
 4. [ ] Retention: delete backups older than N days
 5. [ ] Error handling (anyhow), logging (tracing), exit codes

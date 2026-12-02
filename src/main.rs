@@ -60,7 +60,9 @@ fn main() {
         std::process::exit(1);
     }
 
-    let mut file = std::fs::File::create("export.ndjson").expect("Could not create file");
+    let filename = format!("export-{}.ndjson", chrono::Utc::now().format("%Y-%m-%d-%H-%M-%S"));
+
+    let mut file = std::fs::File::create(&filename).expect("Could not create file");
 
     response.copy_to(&mut file).expect("Could not write file");
 }
