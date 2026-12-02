@@ -39,4 +39,24 @@ fn main() {
     println!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
     println!("Endpoint:  {:?}", config.s3_endpoint);
     println!("Retention: {} days, dry run: {}", config.retention_days, config.dry_run);
+
+    let url = format!(
+        "https://{}.api.sanity.io/v2021-06-07/data/export/{}",
+        config.sanity_project_id, config.sanity_dataset
+    );
+
+    println!("Sanity export URL: {}", url);
+
+    let client = reqwest::blocking::Client::new();
+    let mut response = client
+        .get(&url)
+        .bearer_auth(&config.sanity_token)
+        .send()
+        .expect("Failed to send request");
+    println!("Sanity export status: {}", response.status());
+
+    // TODO(human): Milestone 2, step 3 — create a file and copy the response body into it.
+    let mut file = std::fs::File::create("export.ndjson").expect("Could not create file");
+
+    response.copy_to(&mut file).expect("Could not write file");
 }
