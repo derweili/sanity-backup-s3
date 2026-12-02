@@ -13,7 +13,7 @@ Runs via cron/Coolify on Hetzner.
 3. [x] Upload to S3
 4. [ ] Retention: S3 lifecycle rule on the bucket (one-time setup, not code)
 5. [x] Error handling (anyhow), logging (tracing), exit codes
-6. [ ] Dockerfile / static build for Coolify
+6. [x] Dockerfile / static build for Coolify
 
 ## Progress notes
 (update after each session: what I learned, what confused me)

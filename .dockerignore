@@ -1,0 +1,12 @@
+# Build output (large, rebuilt inside Docker anyway)
+target
+
+# Secrets: must never end up in an image
+.env
+
+# Local export files
+*.ndjson
+
+# Not needed for the build
+.git
+.claude
