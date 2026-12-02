@@ -15,11 +15,14 @@ FROM alpine:3
 # Trusted certificate authorities, needed to verify https connections
 RUN apk add --no-cache ca-certificates
 
-COPY --from=builder /app/target/release/sanity-backup-rust /usr/local/bin/sanity-backup
+COPY --from=builder /app/target/release/sanity-backup-s3 /usr/local/bin/sanity-backup
 
 # Don't run as root
 RUN adduser -D -H backup
 USER backup
 WORKDIR /tmp
 
-CMD ["sanity-backup"]
+# The container only idles: Coolify's Scheduled Task runs `sanity-backup`
+# inside it on a schedule. To run a backup locally:
+#   docker run --rm --env-file .env sanity-backup sanity-backup
+CMD ["tail", "-f", "/dev/null"]

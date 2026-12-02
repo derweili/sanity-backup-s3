@@ -1,7 +1,6 @@
-# sanity-backup-rust
+# sanity-backup-s3
 
-A small Rust CLI that backs up a Sanity dataset to S3-compatible object storage
-(built for Hetzner Object Storage). It's meant to run on a schedule via cron or
+A small Rust CLI that backs up a Sanity dataset to S3-compatible object storage. It's meant to run on a schedule via cron or
 Coolify.
 
 ## What it does
@@ -71,10 +70,90 @@ Then run:
 cargo run
 ```
 
-### On the server (Coolify)
+On a server, don't use a `.env` file: set the same variables as real environment
+variables (see [Deploying to Coolify](#deploying-to-coolify)). A missing `.env`
+file is ignored.
 
-Don't use a `.env` file there. Set the same variables as environment variables
-in Coolify. A missing `.env` file is ignored.
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Backup exported and uploaded |
+| `1` | Something failed. The error and its cause are printed, e.g. `Error: Failed to upload file to S3` + `Caused by: ...` |
+
+Schedulers (cron, Coolify) use the exit code to decide whether a run failed.
+
+### Logging
+
+Logs are written with [`tracing`](https://docs.rs/tracing). The default level is
+`info`. For more detail, including logs from the HTTP and S3 libraries:
+
+```
+RUST_LOG=debug cargo run
+```
+
+## Docker
+
+The `Dockerfile` uses a two-stage build:
+
+1. **Builder** (`rust:1-alpine`): compiles a static Linux binary (musl).
+2. **Runtime** (`alpine:3`): contains only the binary and CA certificates.
+   The final image is about 19 MB and runs as a non-root user (`backup`) in `/tmp`.
+
+The binary is installed as `/usr/local/bin/sanity-backup`.
+
+`.dockerignore` keeps `.env`, `target/`, export files and `.git` out of the
+build, so secrets never end up in the image.
+
+### Build
+
+```
+docker build -t sanity-backup .
+```
+
+The first build takes a few minutes (all crates are compiled from scratch).
+
+### Run a backup
+
+The container's default command only idles (for Coolify, see below). To run a
+backup, pass `sanity-backup` as the command:
+
+```
+docker run --rm --env-file .env sanity-backup sanity-backup
+```
+
+- `--env-file .env` passes your settings as environment variables.
+- `--rm` deletes the container after the run.
+
+> Images built on an Apple Silicon Mac are `arm64`. They won't run on an x86
+> server. This doesn't matter for Coolify, which builds the image on the server
+> itself.
+
+## Deploying to Coolify
+
+The container stays running but idle (`CMD ["tail", "-f", "/dev/null"]`). A
+Coolify **Scheduled Task** runs the backup inside it on a schedule.
+
+Button names may differ slightly between Coolify versions.
+
+1. **Push this repository** to a (private) git repository. `.env` is ignored by
+   git and is never pushed.
+2. **Create the application:** New resource → Application → your git
+   repository. Build pack: **Dockerfile**.
+3. **No domain or port needed.** It's not a web service. If Coolify asks for a
+   health check, disable it.
+4. **Add the environment variables** from the [Configuration](#configuration)
+   table (all 9).
+5. **Deploy.** The application should show as running (idle).
+6. **Add a Scheduled Task** to the application:
+   - Command: `sanity-backup`
+   - Frequency: e.g. `0 3 * * *` (daily at 03:00; check your Coolify server's
+     timezone)
+7. **Test it:** run the task once manually, then check the task logs (they
+   should end with `Uploaded ...` and `Deleted local file ...`) and the bucket.
+
+Because failures exit with code `1`, Coolify marks a failed backup as a failed
+task. Set up Coolify notifications for failed scheduled tasks to get alerted.
 
 ## Retention: S3 lifecycle rule
 
@@ -99,7 +178,7 @@ done outside this program.
 The rule's `Prefix` **must end with `/`**. Without it, the rule would also match
 other "folders" whose names start the same way, e.g. `sanity-backup-old/`.
 
-**2. Apply it to the bucket**, for example with the AWS CLI pointed at Hetzner:
+**2. Apply it to the bucket**, for example with the AWS CLI:
 
 ```
 export AWS_ACCESS_KEY_ID=...
@@ -122,7 +201,7 @@ aws s3api get-bucket-lifecycle-configuration \
 ```
 
 Notes:
-- Check Hetzner's Object Storage documentation for "lifecycle" to confirm the
+- Check your Object Storage Provider's documentation for "lifecycle" to confirm the
   supported options and recommended tools (`aws`, `s3cmd`, `mc`).
 - S3 applies lifecycle rules about once a day, so a backup may live slightly
   longer than `Days`. Don't test with `"Days": 0` on real backups.
