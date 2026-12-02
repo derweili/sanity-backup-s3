@@ -29,27 +29,24 @@ struct Config {
 
     #[arg(long, env = "S3_SECRET_KEY", hide_env_values = true)]
     s3_secret_key: String,
-
-    #[arg(long)]
-    dry_run: bool,
 }
 
 fn main() -> anyhow::Result<()> {
-    // TODO(human): Milestone 5, step 3 — start the logger here, then turn the println! calls into tracing::info!
+    tracing_subscriber::fmt::init();
     dotenvy::dotenv().ok();
     let config = Config::parse(); // reads args + env, exits with an error if invalid
 
     // Print only the safe fields — never the token.
-    println!("Sanity:    project {} / dataset {}", config.sanity_project_id, config.sanity_dataset);
-    println!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
-    println!("Endpoint:  {}", config.s3_endpoint);
+    tracing::info!("Sanity:    project {} / dataset {}", config.sanity_project_id, config.sanity_dataset);
+    tracing::info!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
+    tracing::info!("Endpoint:  {}", config.s3_endpoint);
 
     let url = format!(
         "https://{}.api.sanity.io/v2021-06-07/data/export/{}",
         config.sanity_project_id, config.sanity_dataset
     );
 
-    println!("Sanity export URL: {}", url);
+    tracing::info!("Sanity export URL: {}", url);
 
     let client = reqwest::blocking::Client::new();
     let mut response = client
@@ -57,7 +54,7 @@ fn main() -> anyhow::Result<()> {
         .bearer_auth(&config.sanity_token)
         .send()
         .context("Failed to send request")?;
-    println!("Sanity export status: {}", response.status());
+    tracing::info!("Sanity export status: {}", response.status());
 
     if !response.status().is_success() {
         anyhow::bail!("Sanity export failed with status {}", response.status());
@@ -94,7 +91,11 @@ fn main() -> anyhow::Result<()> {
         .put_object_stream(&mut file, &s3_filename)
         .context("Failed to upload file to S3")?;
 
+    tracing::info!("Uploaded {}", s3_filename);
+
     std::fs::remove_file(&filename).context("Failed to delete local export file")?;
+
+    tracing::info!("Deleted local file {}", filename);
 
     Ok(())
 }

@@ -12,7 +12,7 @@ Runs via cron/Coolify on Hetzner.
 2. [x] Call Sanity export API with reqwest, stream to a local file
 3. [x] Upload to S3
 4. [ ] Retention: S3 lifecycle rule on the bucket (one-time setup, not code)
-5. [ ] Error handling (anyhow), logging (tracing), exit codes
+5. [x] Error handling (anyhow), logging (tracing), exit codes
 6. [ ] Dockerfile / static build for Coolify
 
 ## Progress notes
