@@ -97,7 +97,5 @@ fn main() {
         .put_object_stream(&mut file, &s3_filename)
         .expect("Failed to upload file to S3");
 
-    // TODO(human): Milestone 3, step 4 — delete the local export file now that it is safely on S3.
-
     std::fs::remove_file(&filename).expect("Failed to delete local export file");
 }
