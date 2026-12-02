@@ -10,6 +10,8 @@ Coolify.
 2. Saves them to a local file named `export-YYYY-MM-DD-HH-MM-SS.ndjson` (UTC).
 3. Uploads that file to S3 as `<S3_PREFIX>/export-....ndjson`.
 4. Deletes the local file after a successful upload.
+5. Optionally sends a POST request to a healthcheck URL (healthchecks.io,
+   Better Stack, ...), only if all steps above succeeded.
 
 If Sanity answers with an error (e.g. a wrong token), the program stops with
 exit code `1` and does not upload anything.
@@ -44,24 +46,17 @@ Order of precedence: **flag → environment variable → `.env` file**.
 | `--s3-prefix` | `S3_PREFIX` | yes | "Folder" inside the bucket, **without** a trailing `/`, e.g. `sanity-backup` |
 | `--s3-access-key` | `S3_ACCESS_KEY` | yes | S3 access key |
 | `--s3-secret-key` | `S3_SECRET_KEY` | yes | S3 secret key (**secret**) |
+| `--healthcheck-url` | `HEALTHCHECK_URL` | no | Gets a POST request after a successful backup, see [Healthcheck](#healthcheck) (**secret**) |
 
 Run `cargo run -- --help` to see all options. Secret values are never shown in
 `--help` or in the program's output.
 
 ### Local setup
 
-Create a `.env` file in the project folder (it's ignored by git):
+Copy the example file and fill in your values (`.env` is ignored by git):
 
 ```
-SANITY_PROJECT_ID=abc123
-SANITY_DATASET=production
-SANITY_TOKEN=...
-S3_BUCKET=my-backup-bucket
-S3_REGION=nbg1
-S3_ENDPOINT=nbg1.your-objectstorage.com
-S3_PREFIX=sanity-backup
-S3_ACCESS_KEY=...
-S3_SECRET_KEY=...
+cp .env.example .env
 ```
 
 Then run:
@@ -82,6 +77,32 @@ file is ignored.
 | `1` | Something failed. The error and its cause are printed, e.g. `Error: Failed to upload file to S3` + `Caused by: ...` |
 
 Schedulers (cron, Coolify) use the exit code to decide whether a run failed.
+
+### Healthcheck
+
+Set `HEALTHCHECK_URL` to get alerted when backups **stop** happening, not just
+when they fail: the monitoring service expects a ping on schedule and alerts you
+if it doesn't arrive (e.g. the server is down or the scheduled task was removed).
+
+| Service | URL format |
+|---|---|
+| [healthchecks.io](https://healthchecks.io) | `https://hc-ping.com/<check-uuid>` |
+| [Better Stack heartbeats](https://betterstack.com/docs/uptime/cron-and-heartbeat-monitor/) | `https://uptime.betterstack.com/api/v1/heartbeat/<heartbeat-token>` |
+
+Any other service that accepts a POST request works too.
+
+How it behaves:
+- The ping is sent **only after a fully successful run** (export, upload, local
+  cleanup). A failed backup sends no ping, so the service alerts after its grace
+  period.
+- If `HEALTHCHECK_URL` is not set or empty, the ping is skipped.
+- If the ping itself fails (network error, timeout after 10 s, non-2xx answer),
+  a warning is logged and the program still exits with `0`. The backup is safe
+  on S3, and the service will alert on the missing ping anyway.
+- The URL contains a secret token. It's hidden in `--help` and never logged.
+
+Set the check's schedule/period in the service to match your backup schedule
+(e.g. daily), with some grace time for the backup to run.
 
 ### Logging
 
@@ -143,7 +164,7 @@ Button names may differ slightly between Coolify versions.
 3. **No domain or port needed.** It's not a web service. If Coolify asks for a
    health check, disable it.
 4. **Add the environment variables** from the [Configuration](#configuration)
-   table (all 9).
+   table (9 required, plus `HEALTHCHECK_URL` if you use monitoring).
 5. **Deploy.** The application should show as running (idle).
 6. **Add a Scheduled Task** to the application:
    - Command: `sanity-backup`
