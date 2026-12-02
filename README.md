@@ -46,7 +46,7 @@ Order of precedence: **flag → environment variable → `.env` file**.
 | `--s3-prefix` | `S3_PREFIX` | yes | "Folder" inside the bucket, **without** a trailing `/`, e.g. `sanity-backup` |
 | `--s3-access-key` | `S3_ACCESS_KEY` | yes | S3 access key |
 | `--s3-secret-key` | `S3_SECRET_KEY` | yes | S3 secret key (**secret**) |
-| `--healthcheck-url` | `HEALTHCHECK_URL` | no | Gets a POST request after a successful backup, see [Healthcheck](#healthcheck) (**secret**) |
+| `--healthcheck-url` | `HEALTHCHECK_URL` | no | Sends a POST request after a successful backup, see [Healthcheck](#healthcheck) (**secret**) |
 
 Run `cargo run -- --help` to see all options. Secret values are never shown in
 `--help` or in the program's output.
@@ -147,8 +147,8 @@ docker run --rm --env-file .env sanity-backup sanity-backup
 - `--rm` deletes the container after the run.
 
 > Images built on an Apple Silicon Mac are `arm64`. They won't run on an x86
-> server. This doesn't matter for Coolify, which builds the image on the server
-> itself.
+> server. Both deployment options below build the image on the server itself,
+> so this only matters if you copy an image from your Mac.
 
 ## Deploying to Coolify
 
@@ -175,6 +175,89 @@ Button names may differ slightly between Coolify versions.
 
 Because failures exit with code `1`, Coolify marks a failed backup as a failed
 task. Set up Coolify notifications for failed scheduled tasks to get alerted.
+
+## Deploying with cron (any server)
+
+Coolify isn't required. Any Linux server with Docker can run the backup from a
+plain crontab. Each run starts a fresh container, runs one backup, and removes
+the container again.
+
+### 1. Build the image on the server
+
+Build on the server itself, so the image matches its CPU architecture:
+
+```
+git clone <your-repo-url> sanity-backup-s3
+cd sanity-backup-s3
+docker build -t sanity-backup .
+```
+
+To update later: `git pull && docker build -t sanity-backup .`. The next cron
+run uses the new image.
+
+### 2. Store the settings in a protected env file
+
+```
+sudo cp .env.example /etc/sanity-backup.env
+sudo nano /etc/sanity-backup.env     # fill in your values
+sudo chmod 600 /etc/sanity-backup.env
+```
+
+`chmod 600` makes the file readable only by its owner, because it contains your
+tokens. Keep it outside the git checkout, so it can't be committed by accident.
+
+### 3. Test one run by hand
+
+```
+sudo docker run --rm --env-file /etc/sanity-backup.env sanity-backup sanity-backup
+echo $?
+```
+
+You should see the log lines ending with `Uploaded ...`, and `echo $?` should
+print `0`.
+
+### 4. Add the cron job
+
+Open root's crontab (root can read the env file and use Docker):
+
+```
+sudo crontab -e
+```
+
+Add one line (all on one line):
+
+```
+0 3 * * * /usr/bin/docker run --rm --env-file /etc/sanity-backup.env -e NO_COLOR=1 sanity-backup sanity-backup >> /var/log/sanity-backup.log 2>&1
+```
+
+| Part | Why |
+|---|---|
+| `0 3 * * *` | Every day at 03:00, in the **server's** timezone (log timestamps are UTC) |
+| `/usr/bin/docker` | cron runs with a minimal `PATH`, so use the full path. Check yours with `command -v docker` |
+| `--rm` | Remove the container after each run, so stopped containers don't pile up |
+| `-e NO_COLOR=1` | Plain log lines without terminal color codes, readable in a log file |
+| `>> /var/log/sanity-backup.log 2>&1` | Append normal output **and** errors to a log file. Without it, cron discards the output (or tries to email it) |
+
+Don't use `-it` here: cron has no terminal, and `docker run -it` fails without one.
+
+### 5. Check it
+
+- After the first scheduled run: `tail -n 20 /var/log/sanity-backup.log`
+- New files should show up in the bucket under your `S3_PREFIX`.
+
+### Notes
+
+- **Cron doesn't alert on failure.** A failed run (exit code `1`) only shows up
+  in the log file. Set `HEALTHCHECK_URL` (see [Healthcheck](#healthcheck)) to be
+  notified when a backup fails or doesn't run at all, for example because the
+  server was down.
+- **Log file growth:** the log grows by a few lines per day. For long-running
+  servers, add a `logrotate` rule for `/var/log/sanity-backup.log`, or clear it
+  occasionally.
+- **Overlapping runs** are unlikely with a daily schedule. If you run backups
+  very often, prefix the command with
+  `flock -n /tmp/sanity-backup.lock` to skip a run while the previous one is still
+  going.
 
 ## Retention: S3 lifecycle rule
 
