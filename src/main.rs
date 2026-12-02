@@ -55,7 +55,11 @@ fn main() {
         .expect("Failed to send request");
     println!("Sanity export status: {}", response.status());
 
-    // TODO(human): Milestone 2, step 3 — create a file and copy the response body into it.
+    if !response.status().is_success() {
+        eprintln!("Error: Sanity export failed with status {}", response.status());
+        std::process::exit(1);
+    }
+
     let mut file = std::fs::File::create("export.ndjson").expect("Could not create file");
 
     response.copy_to(&mut file).expect("Could not write file");
