@@ -1,4 +1,5 @@
 use clap::Parser;
+use anyhow::Context;
 
 #[derive(Parser, Debug)]
 struct Config {
@@ -31,12 +32,10 @@ struct Config {
 
     #[arg(long)]
     dry_run: bool,
-
-    #[arg(long, default_value_t = 30, env = "RETENTION_DAYS")]
-    retention_days: u32,
 }
 
-fn main() {
+fn main() -> anyhow::Result<()> {
+    // TODO(human): Milestone 5, step 3 — start the logger here, then turn the println! calls into tracing::info!
     dotenvy::dotenv().ok();
     let config = Config::parse(); // reads args + env, exits with an error if invalid
 
@@ -44,7 +43,6 @@ fn main() {
     println!("Sanity:    project {} / dataset {}", config.sanity_project_id, config.sanity_dataset);
     println!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
     println!("Endpoint:  {}", config.s3_endpoint);
-    println!("Retention: {} days, dry run: {}", config.retention_days, config.dry_run);
 
     let url = format!(
         "https://{}.api.sanity.io/v2021-06-07/data/export/{}",
@@ -58,19 +56,18 @@ fn main() {
         .get(&url)
         .bearer_auth(&config.sanity_token)
         .send()
-        .expect("Failed to send request");
+        .context("Failed to send request")?;
     println!("Sanity export status: {}", response.status());
 
     if !response.status().is_success() {
-        eprintln!("Error: Sanity export failed with status {}", response.status());
-        std::process::exit(1);
+        anyhow::bail!("Sanity export failed with status {}", response.status());
     }
 
     let filename: String = format!("export-{}.ndjson", chrono::Utc::now().format("%Y-%m-%d-%H-%M-%S"));
 
-    let mut file = std::fs::File::create(&filename).expect("Could not create file");
+    let mut file = std::fs::File::create(&filename).context("Could not create file")?;
 
-    response.copy_to(&mut file).expect("Could not write file");
+    response.copy_to(&mut file).context("Could not write file")?;
 
     let region = s3::Region::Custom {
         region: config.s3_region.clone(),
@@ -84,18 +81,20 @@ fn main() {
         None,
         None,
     )
-    .expect("Invalid S3 credentials");
+    .context("Invalid S3 credentials")?;
 
     let bucket = s3::Bucket::new(&config.s3_bucket, region, credentials)
-        .expect("Could not set up S3 bucket");
+        .context("Could not set up S3 bucket")?;
 
     let s3_filename = format!("{}/{}", config.s3_prefix, filename);
 
-    let mut file = std::fs::File::open(&filename).expect("Could not open file");
+    let mut file = std::fs::File::open(&filename).context("Could not open file")?;
     
     bucket
         .put_object_stream(&mut file, &s3_filename)
-        .expect("Failed to upload file to S3");
+        .context("Failed to upload file to S3")?;
 
-    std::fs::remove_file(&filename).expect("Failed to delete local export file");
+    std::fs::remove_file(&filename).context("Failed to delete local export file")?;
+
+    Ok(())
 }
