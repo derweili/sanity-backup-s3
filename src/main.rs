@@ -1,5 +1,5 @@
-use clap::Parser;
 use anyhow::Context;
+use clap::Parser;
 
 #[derive(Parser, Debug)]
 struct Config {
@@ -42,10 +42,36 @@ fn main() -> anyhow::Result<()> {
     let config = Config::parse(); // reads args + env, exits with an error if invalid
 
     // Print only the safe fields — never the token.
-    tracing::info!("Sanity:    project {} / dataset {}", config.sanity_project_id, config.sanity_dataset);
-    tracing::info!("S3:        bucket {} in {} (prefix {})", config.s3_bucket, config.s3_region, config.s3_prefix);
+    tracing::info!(
+        "Sanity:    project {} / dataset {}",
+        config.sanity_project_id,
+        config.sanity_dataset
+    );
+    tracing::info!(
+        "S3:        bucket {} in {} (prefix {})",
+        config.s3_bucket,
+        config.s3_region,
+        config.s3_prefix
+    );
     tracing::info!("Endpoint:  {}", config.s3_endpoint);
 
+    let client = reqwest::blocking::Client::new();
+
+    let filename = export_dataset(&config, &client).context("Failed to export dataset")?;
+
+    upload_to_s3(&config, &filename).context("Failed to upload to S3")?;
+
+    std::fs::remove_file(&filename).context("Failed to delete local export file")?;
+
+    tracing::info!("Deleted local file {}", filename);
+
+    // Only reached when everything above succeeded: tell the monitoring service.
+    healthcheck(&config, &client);
+
+    Ok(())
+}
+
+fn export_dataset(config: &Config, client: &reqwest::blocking::Client) -> anyhow::Result<String> {
     let url = format!(
         "https://{}.api.sanity.io/v2021-06-07/data/export/{}",
         config.sanity_project_id, config.sanity_dataset
@@ -53,7 +79,6 @@ fn main() -> anyhow::Result<()> {
 
     tracing::info!("Sanity export URL: {}", url);
 
-    let client = reqwest::blocking::Client::new();
     let mut response = client
         .get(&url)
         .bearer_auth(&config.sanity_token)
@@ -65,12 +90,21 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("Sanity export failed with status {}", response.status());
     }
 
-    let filename: String = format!("export-{}.ndjson", chrono::Utc::now().format("%Y-%m-%d-%H-%M-%S"));
+    let filename: String = format!(
+        "export-{}.ndjson",
+        chrono::Utc::now().format("%Y-%m-%d-%H-%M-%S")
+    );
 
     let mut file = std::fs::File::create(&filename).context("Could not create file")?;
 
-    response.copy_to(&mut file).context("Could not write file")?;
+    response
+        .copy_to(&mut file)
+        .context("Could not write file")?;
 
+    Ok(filename)
+}
+
+fn upload_to_s3(config: &Config, filename: &str) -> anyhow::Result<()> {
     let region = s3::Region::Custom {
         region: config.s3_region.clone(),
         endpoint: config.s3_endpoint.clone(),
@@ -90,23 +124,27 @@ fn main() -> anyhow::Result<()> {
 
     let s3_filename = format!("{}/{}", config.s3_prefix, filename);
 
-    let mut file = std::fs::File::open(&filename).context("Could not open file")?;
-    
+    let mut file = std::fs::File::open(filename).context("Could not open file")?;
+
     bucket
         .put_object_stream(&mut file, &s3_filename)
         .context("Failed to upload file to S3")?;
 
     tracing::info!("Uploaded {}", s3_filename);
 
-    std::fs::remove_file(&filename).context("Failed to delete local export file")?;
+    Ok(())
+}
 
-    tracing::info!("Deleted local file {}", filename);
-
-    // Only reached when everything above succeeded: tell the monitoring service.
+// TODO(human): this function can never fail — change its signature so it doesn't return a Result, and update the call in main().
+fn healthcheck(config: &Config, client: &reqwest::blocking::Client) {
     // A failed ping is only a warning: the backup itself is safe on S3, and the
     // monitoring service will alert on the missing ping anyway.
     // An empty HEALTHCHECK_URL= counts as "not configured" (clap would pass it as Some("")).
-    if let Some(healthcheck_url) = config.healthcheck_url.as_deref().filter(|url| !url.is_empty()) {
+    if let Some(healthcheck_url) = config
+        .healthcheck_url
+        .as_deref()
+        .filter(|url| !url.is_empty())
+    {
         let ping = client
             .post(healthcheck_url)
             .timeout(std::time::Duration::from_secs(10))
@@ -121,6 +159,4 @@ fn main() -> anyhow::Result<()> {
     } else {
         tracing::info!("No HEALTHCHECK_URL configured, skipping healthcheck ping");
     }
-
-    Ok(())
 }
